@@ -1,4 +1,5 @@
 import type { Order, OrderStatus } from '../types';
+import OrderCard from '../components/OrderCard';
 
 type Props = {
   orders: Order[];
@@ -25,7 +26,7 @@ type Props = {
   onFieldChange: (field: string, value: string | number) => void;
   editingOrderId: string | null;
   onCancelEdit: () => void;
-  selectedMaterials: Array<{ materialId?: string; name: string; qty: number; unitCost: number; source?: 'estoque' | 'cliente' | 'externo'; origin?: string }>;
+  selectedMaterials: Array<{ materialId?: string; name: string; qty: number; unitCost: number; source?: 'estoque' | 'cliente' | 'externo'; origin?: string; showOnQuote?: boolean; photoUrl?: string }>;
   materials: Array<{ id: string; name: string; stock: number; cost: number }>;
   selectedMaterialId: string;
   onSelectedMaterialChange: (value: string) => void;
@@ -35,8 +36,12 @@ type Props = {
   onSelectedMaterialSourceChange: (value: 'estoque' | 'cliente' | 'externo') => void;
   selectedMaterialOrigin: string;
   onSelectedMaterialOriginChange: (value: string) => void;
+  selectedMaterialPhoto?: File | null;
+  onSelectedMaterialPhotoChange?: (file: File | null) => void;
+  isAddingMaterial?: boolean;
   onAddMaterial: () => void;
   onRemoveMaterial: (materialId?: string) => void;
+  onToggleShowOnQuote?: (materialId?: string) => void;
   onSaveLabel: string;
   onSendWhatsApp?: (order: Order) => void;
   onConvertToServiceOrder?: (order: Order) => void;
@@ -49,7 +54,9 @@ type Props = {
   onCustomerSelectChange?: (value: string) => void;
 };
 
-const statusOptions: OrderStatus[] = ['Orçamento', 'Agendado', 'Ordem de Serviço', 'Finalizado', 'Concluído', 'Cancelado'];
+const statusOptions: OrderStatus[] = [
+  'Visita Técnica', 'Orçamento', 'Ordem de Serviço', 'Finalizado', 'Concluído', 'Cancelado'
+];
 
 function OrdersPage({
   orders,
@@ -76,8 +83,12 @@ function OrdersPage({
   onSelectedMaterialSourceChange,
   selectedMaterialOrigin,
   onSelectedMaterialOriginChange,
+  selectedMaterialPhoto,
+  onSelectedMaterialPhotoChange,
+  isAddingMaterial,
   onAddMaterial,
   onRemoveMaterial,
+  onToggleShowOnQuote,
   onSaveLabel,
   onSendWhatsApp,
   onConvertToServiceOrder,
@@ -157,25 +168,70 @@ function OrdersPage({
 
           <div className="materials-box full-width">
             <div className="materials-row">
-              <select value={selectedMaterialId} onChange={(event) => onSelectedMaterialChange(event.target.value)}>
-                {materials.map((item) => (
-                  <option key={item.id} value={item.id}>{item.name} — {item.stock} em estoque</option>
-                ))}
-              </select>
+              {selectedMaterialSource === 'estoque' ? (
+                <select value={selectedMaterialId} onChange={(event) => onSelectedMaterialChange(event.target.value)}>
+                  {materials.map((item) => (
+                    <option key={item.id} value={item.id}>{item.name} — {item.stock} em estoque</option>
+                  ))}
+                </select>
+              ) : (
+                <input 
+                  type="text" 
+                  value={selectedMaterialId} 
+                  onChange={(event) => onSelectedMaterialChange(event.target.value)} 
+                  placeholder="Nome do material/descrição" 
+                />
+              )}
               <input type="number" min="1" value={selectedQty} onChange={(event) => onSelectedQtyChange(Number(event.target.value) || 1)} />
               <select value={selectedMaterialSource} onChange={(event) => onSelectedMaterialSourceChange(event.target.value as 'estoque' | 'cliente' | 'externo')}>
                 <option value="estoque">Do estoque</option>
-                <option value="cliente">Cliente compra separado</option>
-                <option value="externo">Externo / depósito</option>
+                <option value="cliente">Cliente compra</option>
+                <option value="externo">Externo</option>
               </select>
-              <input value={selectedMaterialOrigin} onChange={(event) => onSelectedMaterialOriginChange(event.target.value)} placeholder="Fornecedor ou depósito" />
-              <button type="button" className="secondary-btn" onClick={onAddMaterial}>Adicionar material</button>
+              {selectedMaterialSource !== 'estoque' ? (
+                <>
+                  <input type="text" value={selectedMaterialOrigin} onChange={(event) => onSelectedMaterialOriginChange(event.target.value)} placeholder="Onde comprar? (opcional)" />
+                  {onSelectedMaterialPhotoChange ? (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <input 
+                        type="file" 
+                        accept="image/*" 
+                        onChange={(e) => onSelectedMaterialPhotoChange(e.target.files?.[0] || null)}
+                        style={{ padding: '8px', fontSize: '0.85rem', maxWidth: '220px' }}
+                      />
+                      {selectedMaterialPhoto && <span style={{fontSize: '0.8rem', color: 'green'}}>✓ Foto anexada</span>}
+                    </div>
+                  ) : null}
+                </>
+              ) : null}
+              <button type="button" className="secondary-btn" onClick={onAddMaterial} disabled={isAddingMaterial}>
+                {isAddingMaterial ? 'Adicionando...' : 'Adicionar'}
+              </button>
             </div>
             <ul className="selected-materials">
               {selectedMaterials.map((item) => (
-                <li key={`${item.materialId || item.name}-${item.qty}`}>
-                  <span>{item.name} × {item.qty} • {item.source === 'cliente' ? 'Cliente compra separado' : item.source === 'externo' ? 'Externo' : 'Estoque'}{item.origin ? ` • ${item.origin}` : ''}</span>
-                  <button type="button" className="remove-btn" onClick={() => onRemoveMaterial(item.materialId)}>Remover</button>
+                <li key={`${item.materialId || item.name}-${item.qty}`} style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
+                  <div style={{ flex: 1 }}>
+                    <span style={{ display: 'block', fontWeight: 600 }}>{item.name} × {item.qty}</span>
+                    <small style={{ color: 'var(--text-muted)' }}>{item.source === 'cliente' ? 'Cliente compra' : item.source === 'externo' ? 'Externo' : 'Do estoque'}{item.origin ? ` • ${item.origin}` : ''}</small>
+                  {item.photoUrl ? (
+                    <a href={item.photoUrl} target="_blank" rel="noopener noreferrer" style={{ display: 'block', margin: '4px 0' }}>
+                      <img src={item.photoUrl} alt="Material" style={{ height: 40, borderRadius: 4 }} />
+                    </a>
+                  ) : null}
+                  {item.source !== 'estoque' && onToggleShowOnQuote ? (
+                    <label style={{ flexDirection: 'row', alignItems: 'center', fontSize: '0.85rem', marginTop: 4 }}>
+                      <input 
+                        type="checkbox" 
+                        checked={item.showOnQuote} 
+                        onChange={() => onToggleShowOnQuote(item.materialId)} 
+                        style={{ minHeight: 'auto', padding: 0, margin: 0, width: 'auto' }}
+                      />
+                      Mostrar no PDF para cliente comprar
+                    </label>
+                  ) : null}
+                </div>
+                <button type="button" className="remove-btn" onClick={() => onRemoveMaterial(item.materialId)}>Remover</button>
                 </li>
               ))}
             </ul>
@@ -212,34 +268,16 @@ function OrdersPage({
         {loading ? <p>Carregando...</p> : orders.length === 0 ? <p className="empty-state">Nenhum atendimento encontrado.</p> : (
           <div className="orders-list">
             {orders.map((order) => (
-              <article key={order.id} className="order-card">
-                <div className="order-top">
-                  <div>
-                    <h3>{order.client}</h3>
-                    <p>{order.serviceType} • {order.date}</p>
-                  </div>
-                  <span className={`badge badge-${order.status.toLowerCase().replace(/[^a-z]/g, '')}`}>{order.status}</span>
-                </div>
-                <p>{order.address}</p>
-                <p>{order.notes || 'Sem observações'}</p>
-                <div className="order-total">Total: {order.total.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</div>
-                <div className="order-actions">
-                  <select value={order.status} onChange={(event) => onUpdateStatus(order.id, event.target.value as OrderStatus)}>
-                    {statusOptions.map((status) => (
-                      <option key={status} value={status}>{status}</option>
-                    ))}
-                  </select>
-                  <button className="secondary-btn" type="button" onClick={() => onEditOrder(order)}>Editar</button>
-                  {onSendWhatsApp ? (
-                    <button className="secondary-btn" type="button" onClick={() => onSendWhatsApp(order)} style={{ background: '#25D366', color: 'white', borderColor: '#25D366' }}>
-                      Zap
-                    </button>
-                  ) : null}
-                  {onExportPdf ? <button className="secondary-btn" type="button" onClick={() => onExportPdf(order)}>PDF</button> : null}
-                  {onConvertToServiceOrder ? <button className="primary-btn" type="button" onClick={() => onConvertToServiceOrder(order)}>{order.status === 'Ordem de Serviço' || order.status === 'Finalizado' || order.status === 'Concluído' ? 'Finalizar serviço' : 'Ordem de serviço'}</button> : null}
-                  <button className="remove-btn" type="button" onClick={() => onDeleteOrder(order)}>Excluir</button>
-                </div>
-              </article>
+              <OrderCard
+                key={order.id}
+                order={order}
+                onEdit={onEditOrder}
+                onUpdateStatus={onUpdateStatus}
+                onSendWhatsApp={onSendWhatsApp}
+                onExportPdf={onExportPdf}
+                onConvertToServiceOrder={onConvertToServiceOrder}
+                onDelete={onDeleteOrder}
+              />
             ))}
           </div>
         )}

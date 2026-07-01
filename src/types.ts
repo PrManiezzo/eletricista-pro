@@ -1,4 +1,4 @@
-export type OrderStatus = 'Orçamento' | 'Agendado' | 'Ordem de Serviço' | 'Finalizado' | 'Concluído' | 'Cancelado';
+export type OrderStatus = 'Visita Técnica' | 'Orçamento' | 'Ordem de Serviço' | 'Finalizado' | 'Concluído' | 'Cancelado';
 
 export interface MaterialItem {
   id: string;
@@ -10,12 +10,14 @@ export interface MaterialItem {
 }
 
 export interface OrderMaterial {
+  materialId?: string;
   name: string;
   qty: number;
   unitCost: number;
-  materialId?: string;
   source?: 'estoque' | 'cliente' | 'externo';
   origin?: string;
+  showOnQuote?: boolean;
+  photoUrl?: string;
 }
 
 export interface CompanyUser {
@@ -58,4 +60,14 @@ export interface Order {
   quotationLink?: string;
   quoteImageUrl?: string;
   serviceOrderId?: string;
+}
+
+export interface Transaction {
+  id: string;
+  type: 'receita' | 'despesa';
+  amount: number;
+  date: string;
+  description: string;
+  category: string;
+  createdAt: string;
 }

@@ -42,7 +42,7 @@ describe('getCustomerHistory', () => {
         serviceType: 'Instalação',
         date: '2024-03-01',
         priority: 'Alta',
-        status: 'Agendado',
+        status: 'Visita Técnica',
         laborCost: 100,
         materialCost: 150,
         discount: 10,

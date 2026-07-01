@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react';
-import { LayoutDashboard, ClipboardList, Package, Users, Contact } from 'lucide-react';
+import { LayoutDashboard, ClipboardList, Package, Users, Contact, Wallet } from 'lucide-react';
 
 type Props = {
-  currentView: 'dashboard' | 'orders' | 'inventory' | 'staff' | 'customers';
-  onNavigate: (view: 'dashboard' | 'orders' | 'inventory' | 'staff' | 'customers') => void;
+  currentView: 'dashboard' | 'orders' | 'inventory' | 'finance' | 'staff' | 'customers';
+  onNavigate: (view: 'dashboard' | 'orders' | 'inventory' | 'finance' | 'staff' | 'customers') => void;
   children: ReactNode;
   message: { type: 'success' | 'error'; text: string } | null;
   onLogout?: () => void;
@@ -43,6 +43,10 @@ function Layout({ currentView, onNavigate, children, message, onLogout, userName
         <button className={currentView === 'inventory' ? 'nav-item active' : 'nav-item'} type="button" onClick={() => onNavigate('inventory')}>
           <Package size={24} />
           <span>Estoque</span>
+        </button>
+        <button className={currentView === 'finance' ? 'nav-item active' : 'nav-item'} type="button" onClick={() => onNavigate('finance')}>
+          <Wallet size={24} />
+          <span>Caixa</span>
         </button>
         <button className={currentView === 'customers' ? 'nav-item active' : 'nav-item'} type="button" onClick={() => onNavigate('customers')}>
           <Contact size={24} />

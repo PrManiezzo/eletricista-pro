@@ -11,9 +11,10 @@ type Props = {
   lowStockMaterials: MaterialItem[];
   onGoToOrders: () => void;
   onGoToInventory: () => void;
+  onEditOrder: (order: Order) => void;
 };
 
-function DashboardPage({ summary, upcomingOrders, lowStockMaterials, onGoToOrders, onGoToInventory }: Props) {
+function DashboardPage({ summary, upcomingOrders, lowStockMaterials, onGoToOrders, onGoToInventory, onEditOrder }: Props) {
   return (
     <div className="page-stack">
       <section className="summary-grid">
@@ -66,7 +67,7 @@ function DashboardPage({ summary, upcomingOrders, lowStockMaterials, onGoToOrder
           {upcomingOrders.length === 0 ? <p className="empty-state">Nenhum atendimento para os próximos dias.</p> : (
             <div className="orders-list">
               {upcomingOrders.map((order) => (
-                <article key={order.id} className="order-card compact">
+                <article key={order.id} className="order-card compact" style={{ cursor: 'pointer' }} onClick={() => onEditOrder(order)}>
                   <div className="order-top">
                     <div>
                       <h3>{order.client}</h3>

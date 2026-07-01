@@ -1,17 +1,18 @@
 import { type FormEvent, useEffect, useMemo, useState } from 'react';
 import { addDoc, collection, deleteDoc, doc, onSnapshot, updateDoc } from 'firebase/firestore';
-import { getDownloadURL, getStorage, ref, uploadBytes } from 'firebase/storage';
+import { getDownloadURL, getStorage, ref, uploadString } from 'firebase/storage';
 import { db } from './firebase';
-import type { CompanyUser, Customer, MaterialItem, Order, OrderMaterial, OrderStatus } from './types';
+import type { CompanyUser, Customer, MaterialItem, Order, OrderMaterial, OrderStatus, Transaction } from './types';
 import Layout from './pages/Layout';
 import DashboardPage from './pages/DashboardPage';
 import OrdersPage from './pages/OrdersPage';
 import InventoryPage from './pages/InventoryPage';
+import FinancePage from './pages/FinancePage';
 import StaffPage from './pages/StaffPage';
 import CustomersPage from './pages/CustomersPage';
 import { getCustomerHistory } from './utils/customerHistory';
 
-type View = 'dashboard' | 'orders' | 'inventory' | 'staff' | 'customers';
+type View = 'dashboard' | 'orders' | 'inventory' | 'finance' | 'staff' | 'customers';
 type AuthMode = 'login' | 'register';
 
 type MessageState = {
@@ -24,8 +25,10 @@ type SelectedMaterial = {
   name: string;
   qty: number;
   unitCost: number;
-  source?: 'estoque' | 'cliente' | 'externo';
+  source: 'estoque' | 'cliente' | 'externo';
   origin?: string;
+  showOnQuote?: boolean;
+  photoUrl?: string;
 };
 
 type MaterialFormState = {
@@ -101,6 +104,7 @@ function App() {
   const [materials, setMaterials] = useState<MaterialItem[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [staff, setStaff] = useState<CompanyUser[]>(() => readStoredUsers());
   const [view, setView] = useState<View>('dashboard');
   const [materialForm, setMaterialForm] = useState(emptyMaterialForm);
@@ -113,6 +117,8 @@ function App() {
   const [selectedQty, setSelectedQty] = useState(1);
   const [selectedMaterialSource, setSelectedMaterialSource] = useState<'estoque' | 'cliente' | 'externo'>('estoque');
   const [selectedMaterialOrigin, setSelectedMaterialOrigin] = useState('');
+  const [selectedMaterialPhoto, setSelectedMaterialPhoto] = useState<File | null>(null);
+  const [isAddingMaterial, setIsAddingMaterial] = useState(false);
   const [filterStatus, setFilterStatus] = useState<'Todos' | OrderStatus>('Todos');
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
@@ -134,6 +140,7 @@ function App() {
     const materialsRef = collection(db, 'materials');
     const ordersRef = collection(db, 'orders');
     const customersRef = collection(db, 'customers');
+    const transactionsRef = collection(db, 'transactions');
 
     const unsubMaterials = onSnapshot(materialsRef, (snapshot) => {
       const items = snapshot.docs.map((docSnapshot) => ({
@@ -163,10 +170,19 @@ function App() {
       setCustomers(items);
     });
 
+    const unsubTransactions = onSnapshot(transactionsRef, (snapshot) => {
+      const items = snapshot.docs.map((docSnapshot) => ({
+        id: docSnapshot.id,
+        ...(docSnapshot.data() as Omit<Transaction, 'id'>)
+      }));
+      setTransactions(items);
+    });
+
     return () => {
       unsubMaterials();
       unsubOrders();
       unsubCustomers();
+      unsubTransactions();
     };
   }, [selectedMaterialId]);
 
@@ -195,9 +211,18 @@ function App() {
   }, [orders, filterStatus, search]);
 
   const upcomingOrders = useMemo(() => {
+    const priorityWeight: Record<string, number> = { 'Alta': 1, 'Média': 2, 'Baixa': 3 };
     return [...orders]
-      .filter((order) => order.status !== 'Concluído' && order.status !== 'Cancelado')
-      .sort((a, b) => a.date.localeCompare(b.date))
+      .filter((order) => order.status === 'Visita Técnica' || order.status === 'Ordem de Serviço')
+      .sort((a, b) => {
+        const pA = priorityWeight[a.priority] || 3;
+        const pB = priorityWeight[b.priority] || 3;
+        if (pA !== pB) return pA - pB;
+        if (!a.date && !b.date) return 0;
+        if (!a.date) return 1;
+        if (!b.date) return -1;
+        return a.date.localeCompare(b.date);
+      })
       .slice(0, 4);
   }, [orders]);
 
@@ -223,51 +248,130 @@ function App() {
     window.setTimeout(() => setMessage(null), 2500);
   };
 
+  const compressImage = (file: File): Promise<string> => {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.readAsDataURL(file);
+      reader.onload = (event) => {
+        const img = new Image();
+        img.src = event.target?.result as string;
+        img.onload = () => {
+          const canvas = document.createElement('canvas');
+          const MAX_WIDTH = 1200;
+          const MAX_HEIGHT = 1200;
+          let width = img.width;
+          let height = img.height;
+
+          if (width > height) {
+            if (width > MAX_WIDTH) {
+              height *= MAX_WIDTH / width;
+              width = MAX_WIDTH;
+            }
+          } else {
+            if (height > MAX_HEIGHT) {
+              width *= MAX_HEIGHT / height;
+              height = MAX_HEIGHT;
+            }
+          }
+
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          ctx?.drawImage(img, 0, 0, width, height);
+          resolve(canvas.toDataURL('image/jpeg', 0.6));
+        };
+        img.onerror = (error) => reject(error);
+      };
+      reader.onerror = (error) => reject(error);
+    });
+  };
+
   const uploadQuoteImage = async (file: File) => {
+    const base64Image = await compressImage(file);
     const storage = getStorage();
-    const fileRef = ref(storage, `quotations/${Date.now()}-${file.name}`);
-    await uploadBytes(fileRef, file);
+    const fileRef = ref(storage, `quotations/${Date.now()}-compressed.jpg`);
+    await uploadString(fileRef, base64Image, 'data_url');
     return getDownloadURL(fileRef);
   };
 
-  const addMaterialToOrder = () => {
-    if (!materials.length) {
-      showMessage('Cadastre materiais antes de criar um orçamento.', 'error');
-      return;
-    }
-
-    const material = materials.find((item) => item.id === selectedMaterialId);
-    if (!material) {
-      showMessage('Selecione um material válido.', 'error');
-      return;
-    }
-
-    if (material.stock < selectedQty) {
-      showMessage(`Estoque insuficiente para ${material.name}.`, 'error');
-      return;
-    }
-
-    const existing = selectedMaterials.find((item) => item.materialId === material.id);
-    if (existing) {
-      existing.qty += selectedQty;
-      setSelectedMaterials([...selectedMaterials]);
+  const addMaterialToOrder = async () => {
+    if (selectedMaterialSource === 'estoque') {
+      if (!materials.length) {
+        showMessage('Cadastre materiais antes de criar um orçamento.', 'error');
+        return;
+      }
+      const material = materials.find((item) => item.id === selectedMaterialId);
+      if (!material) {
+        showMessage('Selecione um material válido.', 'error');
+        return;
+      }
+      if (material.stock < selectedQty) {
+        showMessage(`Estoque insuficiente para ${material.name}.`, 'error');
+        return;
+      }
+      const existing = selectedMaterials.find((item) => item.materialId === material.id);
+      if (existing) {
+        existing.qty += selectedQty;
+        setSelectedMaterials([...selectedMaterials]);
+      } else {
+        setSelectedMaterials([...selectedMaterials, {
+          materialId: material.id,
+          name: material.name,
+          qty: selectedQty,
+          unitCost: material.cost,
+          source: selectedMaterialSource,
+          origin: selectedMaterialOrigin.trim(),
+          showOnQuote: false
+        }]);
+      }
     } else {
+      if (!selectedMaterialId.trim()) {
+        showMessage('Digite o nome ou descrição do material.', 'error');
+        return;
+      }
+      
+      setIsAddingMaterial(true);
+      let photoUrl = '';
+      if (selectedMaterialPhoto) {
+        try {
+          const base64Image = await compressImage(selectedMaterialPhoto);
+          const storage = getStorage();
+          const fileRef = ref(storage, `materials/${Date.now()}-compressed.jpg`);
+          await uploadString(fileRef, base64Image, 'data_url');
+          photoUrl = await getDownloadURL(fileRef);
+        } catch (error) {
+          console.error(error);
+          showMessage('Erro ao enviar a foto do material.', 'error');
+        }
+      }
+      
       setSelectedMaterials([...selectedMaterials, {
-        materialId: material.id,
-        name: material.name,
+        materialId: `ext-${Date.now()}`,
+        name: selectedMaterialId.trim(),
         qty: selectedQty,
-        unitCost: material.cost,
+        unitCost: 0,
         source: selectedMaterialSource,
-        origin: selectedMaterialOrigin.trim()
+        origin: selectedMaterialOrigin.trim(),
+        showOnQuote: true,
+        photoUrl
       }]);
+      setIsAddingMaterial(false);
     }
 
     setSelectedQty(1);
     setSelectedMaterialOrigin('');
+    setSelectedMaterialPhoto(null);
+    if (selectedMaterialSource !== 'estoque') {
+      setSelectedMaterialId('');
+    }
   };
 
   const removeSelectedMaterial = (materialId?: string) => {
     setSelectedMaterials((current) => current.filter((item) => item.materialId !== materialId));
+  };
+
+  const toggleShowOnQuote = (materialId?: string) => {
+    setSelectedMaterials((current) => current.map((item) => item.materialId === materialId ? { ...item, showOnQuote: !item.showOnQuote } : item));
   };
 
   const handleCustomerSelection = (customerId: string) => {
@@ -349,7 +453,8 @@ function App() {
           unitCost: item.unitCost,
           materialId: item.materialId,
           source: item.source,
-          origin: item.origin
+          origin: item.origin,
+          showOnQuote: item.showOnQuote
         })) as OrderMaterial[],
         createdAt: new Date().toISOString(),
         quotationLink: '',
@@ -406,8 +511,10 @@ function App() {
       name: item.name,
       qty: item.qty,
       unitCost: item.unitCost,
-      source: item.source,
-      origin: item.origin
+      source: item.source || 'estoque',
+      origin: item.origin,
+      showOnQuote: item.showOnQuote ?? (item.source !== 'estoque'),
+      photoUrl: item.photoUrl
     })));
     setSelectedCustomerId(order.customerId ?? '');
     setEditingOrderId(order.id);
@@ -427,10 +534,37 @@ function App() {
   const deleteOrder = async (order: Order) => {
     try {
       await deleteDoc(doc(db, 'orders', order.id));
-      showMessage('Agendamento removido.');
+      setOrderForm({ client: '', phone: '', address: '', serviceType: 'Instalação', date: '', priority: 'Média', laborCost: 0, discount: 0, notes: '' });
+      setSelectedCustomerId('');
+      showMessage('Atendimento excluído com sucesso.');
     } catch (error) {
       console.error(error);
-      showMessage('Não foi possível remover o agendamento.', 'error');
+      showMessage('Não foi possível excluir o atendimento.', 'error');
+    }
+  };
+
+  const addTransaction = async (transaction: Omit<Transaction, 'id' | 'createdAt'>) => {
+    try {
+      const collectionRef = collection(db, 'transactions');
+      await addDoc(collectionRef, {
+        ...transaction,
+        createdAt: new Date().toISOString()
+      });
+      showMessage('Lançamento adicionado com sucesso.');
+    } catch (error) {
+      console.error(error);
+      showMessage('Não foi possível salvar o lançamento.', 'error');
+    }
+  };
+
+  const removeTransaction = async (id: string) => {
+    try {
+      const docRef = doc(db, 'transactions', id);
+      await deleteDoc(docRef);
+      showMessage('Lançamento excluído.');
+    } catch (error) {
+      console.error(error);
+      showMessage('Não foi possível excluir o lançamento.', 'error');
     }
   };
 
@@ -462,8 +596,9 @@ function App() {
   const sendWhatsApp = (order: Order, mode: 'quote' | 'service' = 'quote') => {
     const phone = order.phone.replace(/\D/g, '');
     const imageLine = order.quoteImageUrl ? `\nImagem do orçamento: ${order.quoteImageUrl}` : '';
-    const materialsList = order.materials && order.materials.length > 0
-      ? `\n\nMateriais inclusos:\n${order.materials.map(m => `- ${m.qty}x ${m.name}`).join('\n')}`
+    const itemsToQuote = order.materials ? order.materials.filter(m => m.showOnQuote !== false) : [];
+    const materialsList = itemsToQuote.length > 0
+      ? `\n\nMateriais inclusos:\n${itemsToQuote.map(m => `- ${m.qty}x ${m.name}`).join('\n')}`
       : '';
     const message = mode === 'service'
       ? `Olá ${order.client}! O serviço de ${order.serviceType} foi finalizado. Valor final: ${order.total.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}. Data: ${order.date || 'a combinar'}. ${order.notes || 'Obrigado por escolher a nossa empresa.'}${imageLine}`
@@ -486,8 +621,9 @@ function App() {
       return;
     }
 
-    const materialsText = order.materials.length
-      ? order.materials.map((item) => `- ${item.name} × ${item.qty} (${item.unitCost.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })})`).join('<br/>')
+    const itemsToQuote = order.materials ? order.materials.filter(m => m.showOnQuote !== false) : [];
+    const materialsText = itemsToQuote.length
+      ? itemsToQuote.map((item) => `- ${item.name} × ${item.qty} (${item.unitCost.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })})`).join('<br/>')
       : 'Nenhum material adicionado.';
 
     printWindow.document.write(`
@@ -719,6 +855,7 @@ function App() {
           lowStockMaterials={lowStockMaterials}
           onGoToOrders={() => setView('orders')}
           onGoToInventory={() => setView('inventory')}
+          onEditOrder={startEditOrder}
         />
       ) : null}
 
@@ -748,8 +885,12 @@ function App() {
           onSelectedMaterialSourceChange={setSelectedMaterialSource}
           selectedMaterialOrigin={selectedMaterialOrigin}
           onSelectedMaterialOriginChange={setSelectedMaterialOrigin}
+          selectedMaterialPhoto={selectedMaterialPhoto}
+          onSelectedMaterialPhotoChange={setSelectedMaterialPhoto}
+          isAddingMaterial={isAddingMaterial}
           onAddMaterial={addMaterialToOrder}
           onRemoveMaterial={removeSelectedMaterial}
+          onToggleShowOnQuote={toggleShowOnQuote}
           onSaveLabel={editingOrderId ? 'Atualizar agendamento' : 'Salvar orçamento'}
           onSendWhatsApp={sendWhatsApp}
           onConvertToServiceOrder={convertToServiceOrder}
@@ -770,6 +911,14 @@ function App() {
           onReset={resetMaterialForm}
           onEdit={startEditMaterial}
           onDelete={deleteMaterial}
+        />
+      ) : null}
+
+      {view === 'finance' ? (
+        <FinancePage
+          transactions={transactions}
+          onAddTransaction={addTransaction}
+          onRemoveTransaction={removeTransaction}
         />
       ) : null}
 
