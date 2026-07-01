@@ -5,9 +5,11 @@ type Props = {
   orders: Order[];
   loading: boolean;
   filterStatus: 'Todos' | OrderStatus;
+  filterDate: string;
   search: string;
   onSearchChange: (value: string) => void;
   onFilterChange: (value: 'Todos' | OrderStatus) => void;
+  onFilterDateChange: (value: string) => void;
   onUpdateStatus: (orderId: string, status: OrderStatus) => void;
   onEditOrder: (order: Order) => void;
   onDeleteOrder: (order: Order) => void;
@@ -62,9 +64,11 @@ function OrdersPage({
   orders,
   loading,
   filterStatus,
+  filterDate,
   search,
   onSearchChange,
   onFilterChange,
+  onFilterDateChange,
   onUpdateStatus,
   onEditOrder,
   onDeleteOrder,
@@ -167,44 +171,58 @@ function OrdersPage({
           </label>
 
           <div className="materials-box full-width">
-            <div className="materials-row">
-              {selectedMaterialSource === 'estoque' ? (
-                <select value={selectedMaterialId} onChange={(event) => onSelectedMaterialChange(event.target.value)}>
-                  {materials.map((item) => (
-                    <option key={item.id} value={item.id}>{item.name} — {item.stock} em estoque</option>
-                  ))}
-                </select>
-              ) : (
-                <input 
-                  type="text" 
-                  value={selectedMaterialId} 
-                  onChange={(event) => onSelectedMaterialChange(event.target.value)} 
-                  placeholder="Nome do material/descrição" 
-                />
-              )}
-              <input type="number" min="1" value={selectedQty} onChange={(event) => onSelectedQtyChange(Number(event.target.value) || 1)} />
-              <select value={selectedMaterialSource} onChange={(event) => onSelectedMaterialSourceChange(event.target.value as 'estoque' | 'cliente' | 'externo')}>
+            <div className="materials-row" style={{ display: 'flex', gap: '10px', alignItems: 'flex-start', flexWrap: 'wrap' }}>
+              <select 
+                value={selectedMaterialSource} 
+                onChange={(event) => onSelectedMaterialSourceChange(event.target.value as 'estoque' | 'cliente' | 'externo')}
+                style={{ flex: '1 1 120px' }}
+              >
                 <option value="estoque">Do estoque</option>
                 <option value="cliente">Cliente compra</option>
                 <option value="externo">Externo</option>
               </select>
-              {selectedMaterialSource !== 'estoque' ? (
-                <>
-                  <input type="text" value={selectedMaterialOrigin} onChange={(event) => onSelectedMaterialOriginChange(event.target.value)} placeholder="Onde comprar? (opcional)" />
-                  {onSelectedMaterialPhotoChange ? (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <input 
-                        type="file" 
-                        accept="image/*" 
-                        onChange={(e) => onSelectedMaterialPhotoChange(e.target.files?.[0] || null)}
-                        style={{ padding: '8px', fontSize: '0.85rem', maxWidth: '220px' }}
-                      />
-                      {selectedMaterialPhoto && <span style={{fontSize: '0.8rem', color: 'green'}}>✓ Foto anexada</span>}
-                    </div>
-                  ) : null}
-                </>
-              ) : null}
-              <button type="button" className="secondary-btn" onClick={onAddMaterial} disabled={isAddingMaterial}>
+              
+              <div style={{ flex: '2 1 200px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                {selectedMaterialSource === 'estoque' ? (
+                  <select value={selectedMaterialId} onChange={(event) => onSelectedMaterialChange(event.target.value)}>
+                    {materials.map((item) => (
+                      <option key={item.id} value={item.id}>{item.name} — {item.stock} em estoque</option>
+                    ))}
+                  </select>
+                ) : (
+                  <>
+                    <input 
+                      type="text" 
+                      value={selectedMaterialId} 
+                      onChange={(event) => onSelectedMaterialChange(event.target.value)} 
+                      placeholder="Nome do material/descrição" 
+                    />
+                    <input type="text" value={selectedMaterialOrigin} onChange={(event) => onSelectedMaterialOriginChange(event.target.value)} placeholder="Onde comprar? (opcional)" />
+                    {onSelectedMaterialPhotoChange ? (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <input 
+                          type="file" 
+                          accept="image/*" 
+                          onChange={(e) => onSelectedMaterialPhotoChange(e.target.files?.[0] || null)}
+                          style={{ padding: '8px', fontSize: '0.85rem', maxWidth: '220px' }}
+                        />
+                        {selectedMaterialPhoto && <span style={{fontSize: '0.8rem', color: 'green'}}>✓ Foto anexada</span>}
+                      </div>
+                    ) : null}
+                  </>
+                )}
+              </div>
+              
+              <input 
+                type="number" 
+                min="1" 
+                value={selectedQty} 
+                onChange={(event) => onSelectedQtyChange(Number(event.target.value) || 1)} 
+                style={{ flex: '0 1 80px' }}
+                title="Quantidade"
+              />
+              
+              <button type="button" className="secondary-btn" onClick={onAddMaterial} disabled={isAddingMaterial} style={{ flex: '1 1 100px' }}>
                 {isAddingMaterial ? 'Adicionando...' : 'Adicionar'}
               </button>
             </div>
@@ -255,10 +273,26 @@ function OrdersPage({
             <p>Filtre por status e pesquise por cliente.</p>
           </div>
         </div>
-        <div className="filters-row">
-          <input value={search} onChange={(event) => onSearchChange(event.target.value)} placeholder="Buscar cliente ou endereço" />
-          <select value={filterStatus} onChange={(event) => onFilterChange(event.target.value as 'Todos' | OrderStatus)}>
-            <option value="Todos">Todos</option>
+        <div className="filters-row" style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          <input 
+            value={search} 
+            onChange={(event) => onSearchChange(event.target.value)} 
+            placeholder="Buscar cliente ou endereço" 
+            style={{ flex: '2 1 200px' }}
+          />
+          <input 
+            type="date" 
+            value={filterDate} 
+            onChange={(event) => onFilterDateChange(event.target.value)} 
+            style={{ flex: '1 1 130px' }}
+            title="Filtrar por data"
+          />
+          <select 
+            value={filterStatus} 
+            onChange={(event) => onFilterChange(event.target.value as 'Todos' | OrderStatus)}
+            style={{ flex: '1 1 150px' }}
+          >
+            <option value="Todos">Todos os Status</option>
             {statusOptions.map((status) => (
               <option key={status} value={status}>{status}</option>
             ))}

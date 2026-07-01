@@ -1,5 +1,5 @@
 import { type FormEvent, useEffect, useMemo, useState } from 'react';
-import { addDoc, collection, deleteDoc, doc, onSnapshot, updateDoc } from 'firebase/firestore';
+import { addDoc, collection, deleteDoc, doc, onSnapshot, updateDoc, getDocs, setDoc, query, where } from 'firebase/firestore';
 import { getDownloadURL, getStorage, ref, uploadString } from 'firebase/storage';
 import { db } from './firebase';
 import type { CompanyUser, Customer, MaterialItem, Order, OrderMaterial, OrderStatus, Transaction } from './types';
@@ -63,10 +63,17 @@ const STORAGE_KEY = 'eletricista-pro-session';
 const USERS_STORAGE_KEY = 'eletricista-pro-users';
 
 const hashPassword = async (password: string) => {
-  const encoder = new TextEncoder();
-  const data = encoder.encode(`eletricista:${password}`);
-  const buffer = await crypto.subtle.digest('SHA-256', data);
-  return Array.from(new Uint8Array(buffer)).map((byte) => byte.toString(16).padStart(2, '0')).join('');
+  if (window.crypto && window.crypto.subtle) {
+    try {
+      const encoder = new TextEncoder();
+      const data = encoder.encode(`eletricista:${password}`);
+      const buffer = await crypto.subtle.digest('SHA-256', data);
+      return Array.from(new Uint8Array(buffer)).map((byte) => byte.toString(16).padStart(2, '0')).join('');
+    } catch (e) {
+      console.warn("Crypto API failed, using fallback hash", e);
+    }
+  }
+  return btoa(`eletricista:${password}`);
 };
 
 const readStoredSession = () => {
@@ -83,21 +90,7 @@ const persistSession = (user: CompanyUser | null) => {
     localStorage.removeItem(STORAGE_KEY);
     return;
   }
-
   localStorage.setItem(STORAGE_KEY, JSON.stringify(user));
-};
-
-const readStoredUsers = (): CompanyUser[] => {
-  try {
-    const raw = localStorage.getItem(USERS_STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as CompanyUser[]) : [];
-  } catch {
-    return [];
-  }
-};
-
-const persistUsers = (users: CompanyUser[]) => {
-  localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(users));
 };
 
 function App() {
@@ -105,7 +98,7 @@ function App() {
   const [orders, setOrders] = useState<Order[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
-  const [staff, setStaff] = useState<CompanyUser[]>(() => readStoredUsers());
+  const [staff, setStaff] = useState<CompanyUser[]>([]);
   const [view, setView] = useState<View>('dashboard');
   const [materialForm, setMaterialForm] = useState(emptyMaterialForm);
   const [editingMaterialId, setEditingMaterialId] = useState<string | null>(null);
@@ -120,6 +113,7 @@ function App() {
   const [selectedMaterialPhoto, setSelectedMaterialPhoto] = useState<File | null>(null);
   const [isAddingMaterial, setIsAddingMaterial] = useState(false);
   const [filterStatus, setFilterStatus] = useState<'Todos' | OrderStatus>('Todos');
+  const [filterDate, setFilterDate] = useState('');
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState<MessageState>(null);
@@ -187,8 +181,12 @@ function App() {
   }, [selectedMaterialId]);
 
   useEffect(() => {
-    const savedUsers = readStoredUsers();
-    setStaff(authUser ? savedUsers.filter((user) => user.companyName === authUser.companyName) : savedUsers);
+    if (!authUser) return;
+    const qStaff = query(collection(db, 'users'), where('companyName', '==', authUser.companyName));
+    const unsubStaff = onSnapshot(qStaff, (snapshot) => {
+      setStaff(snapshot.docs.map((doc) => doc.data() as CompanyUser));
+    });
+    return () => unsubStaff();
   }, [authUser]);
 
   const summary = useMemo(() => {
@@ -202,13 +200,14 @@ function App() {
   const filteredOrders = useMemo(() => {
     return orders
       .filter((order) => (filterStatus === 'Todos' ? true : order.status === filterStatus))
+      .filter((order) => (filterDate ? order.date === filterDate : true))
       .filter((order) => {
         const query = search.trim().toLowerCase();
         if (!query) return true;
         return [order.client, order.address, order.serviceType, order.phone].some((value) => value.toLowerCase().includes(query));
       })
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-  }, [orders, filterStatus, search]);
+  }, [orders, filterStatus, filterDate, search]);
 
   const upcomingOrders = useMemo(() => {
     const priorityWeight: Record<string, number> = { 'Alta': 1, 'Média': 2, 'Baixa': 3 };
@@ -718,16 +717,19 @@ function App() {
     try {
       const email = authForm.email.trim().toLowerCase();
       const passwordHash = await hashPassword(authForm.password);
-      const users = readStoredUsers();
+      const usersRef = collection(db, 'users');
 
       if (authMode === 'register') {
-        const existingUser = users.find((user) => user.email.toLowerCase() === email);
-        if (existingUser) {
+        const q = query(usersRef, where("email", "==", email));
+        const querySnapshot = await getDocs(q);
+        if (!querySnapshot.empty) {
           setAuthError('Este e-mail já está cadastrado.');
           return;
         }
 
-        const isFirstAccount = users.length === 0;
+        const allUsersSnap = await getDocs(usersRef);
+        const isFirstAccount = allUsersSnap.empty;
+
         const profile = {
           name: authForm.name.trim() || email,
           email,
@@ -736,24 +738,37 @@ function App() {
         };
         const docId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
         const userRecord = { id: docId, ...profile, passwordHash };
-        const nextUsers = [...users, userRecord];
-        persistUsers(nextUsers);
-        setStaff(nextUsers.filter((user) => user.companyName === profile.companyName));
+        
+        await setDoc(doc(db, 'users', docId), userRecord);
+
         const sessionUser = { id: docId, ...profile };
-        setAuthUser(sessionUser);
-        persistSession(sessionUser);
+        setAuthUser(sessionUser as CompanyUser);
+        persistSession(sessionUser as CompanyUser);
         setAuthMode('login');
         showMessage(isFirstAccount ? 'Primeira conta criada como administradora.' : 'Conta criada com sucesso.');
       } else {
-        const existingUser = users.find((user) => user.email.toLowerCase() === email);
-        if (!existingUser || existingUser.passwordHash !== passwordHash) {
+        const q = query(usersRef, where("email", "==", email));
+        const querySnapshot = await getDocs(q);
+        if (querySnapshot.empty) {
           setAuthError('E-mail ou senha inválidos.');
           return;
         }
 
-        const sessionUser = { id: existingUser.id, name: existingUser.name, email: existingUser.email, companyName: existingUser.companyName, role: existingUser.role };
-        setAuthUser(sessionUser);
-        persistSession(sessionUser);
+        const existingUser = querySnapshot.docs[0].data();
+        if (existingUser.passwordHash !== passwordHash) {
+          setAuthError('E-mail ou senha inválidos.');
+          return;
+        }
+
+        const sessionUser = { 
+          id: existingUser.id, 
+          name: existingUser.name, 
+          email: existingUser.email, 
+          companyName: existingUser.companyName, 
+          role: existingUser.role 
+        };
+        setAuthUser(sessionUser as CompanyUser);
+        persistSession(sessionUser as CompanyUser);
         showMessage('Login realizado.');
       }
     } catch (error) {
@@ -864,9 +879,11 @@ function App() {
           orders={filteredOrders}
           loading={loading}
           filterStatus={filterStatus}
+          filterDate={filterDate}
           search={search}
           onSearchChange={setSearch}
           onFilterChange={setFilterStatus}
+          onFilterDateChange={setFilterDate}
           onUpdateStatus={updateOrderStatus}
           onEditOrder={startEditOrder}
           onDeleteOrder={deleteOrder}
